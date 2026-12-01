@@ -1,5 +1,8 @@
+from functools import partial
 from delegates.base import SystemCalcDelegate
 from delegates.multi import Multi
+
+INPUT_TYPE_TEXT = {0: 'Not used', 1: 'Grid', 2: 'Genset', 3: 'Shore'}
 
 class AcSource(object):
 	def __init__(self, monitor, service, instance):
@@ -59,6 +62,40 @@ class AcInputs(SystemCalcDelegate):
 	def set_sources(self, dbusmonitor, settings, dbusservice):
 		SystemCalcDelegate.set_sources(self, dbusmonitor, settings, dbusservice)
 
+		# The configured type of each AC input, keeping the input number,
+		# unlike the compacted /Ac/In/N/ list. Writable, so that the setup
+		# can be adjusted here where /Ac/SystemSetup/In/Adjustable says so.
+		for n in (1, 2):
+			self._dbusservice.add_path(f'/Ac/SystemSetup/In/{n}/Type',
+				value=None, writeable=True,
+				gettextcallback=self._input_type_text,
+				onchangecallback=partial(self._set_input_type, n))
+
+	@staticmethod
+	def _input_type_text(path, value):
+		return INPUT_TYPE_TEXT.get(value, 'Unknown')
+
+	@property
+	def adjustable(self):
+		""" The AC input setup can only be adjusted here if it lives in
+		    the settings, which is the case for a VE.Bus Multi. A Multi-RS keeps
+		    it on the device, and without an inverter/charger the types are
+		    taken from the meters on the bus. """
+		return Multi.instance.multi is not None
+
+	def _set_input_type(self, n, path, value):
+		if not self.adjustable:
+			return False
+		try:
+			value = int(value)
+		except (TypeError, ValueError):
+			return False
+		if value not in INPUT_TYPE_TEXT:
+			return False
+		self._dbusmonitor.set_value('com.victronenergy.settings',
+			f'/Settings/SystemSetup/AcInput{n}', value)
+		return True
+
 	def get_input(self):
 		return [('com.victronenergy.acsystem', [
 					'/Ac/ActiveIn/ActiveInput',
@@ -92,13 +129,9 @@ class AcInputs(SystemCalcDelegate):
 				('/Ac/In/1/Source', {'gettext': '%d'}),
 				('/Ac/In/1/Connected', {'gettext': '%d'}),
 				('/Ac/In/NumberOfAcInputs', {'gettext': '%d'}),
-				# The /Ac/In/N/ paths above are a compacted list: an input that
-				# is marked "not available" is left out and the ones after it
-				# shift down. The paths below relay the configured type of each
-				# AC input keeping the input number, so that a consumer can map
-				# an input onto its source.
-				('/Ac/SystemSetup/In/1/Type', {'gettext': '%d'}),
-				('/Ac/SystemSetup/In/2/Type', {'gettext': '%d'}),
+				# Whether /Ac/SystemSetup/In/N/Type (see set_sources) can be
+				# written to adjust the AC input setup.
+				('/Ac/SystemSetup/In/Adjustable', {'gettext': '%d'}),
 				('/Ac/ActiveIn/GridParallel', {'gettext': '%d'}),
 				('/Ac/ActiveIn/FeedbackEnabled', {'gettext': '%d'}),
 				('/Ac/ActiveIn/ServiceType', {'gettext': '%s'}),
@@ -203,8 +236,10 @@ class AcInputs(SystemCalcDelegate):
 		newvalues['/Ac/ActiveIn/GridParallel'] = 0
 		newvalues['/Ac/ActiveIn/FeedbackEnabled'] = 0
 		newvalues['/Ac/HasAcLoads'] = int(len(self.acloads) + len(self.inverterchargers) > 0)
-		for n, t in self.acinput_types.items():
-			newvalues['/Ac/SystemSetup/In/{}/Type'.format(n)] = t
+		newvalues['/Ac/SystemSetup/In/Adjustable'] = int(self.adjustable)
+		types = self.acinput_types
+		for n in (1, 2):
+			self._dbusservice[f'/Ac/SystemSetup/In/{n}/Type'] = types.get(n)
 		if multi is None:
 			# This is a system without an inverter/charger. If there is a
 			# grid meter or a genset, we can display that. This works because

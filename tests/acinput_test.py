@@ -1,6 +1,7 @@
 # our own packages
 import context
 from base import TestSystemCalcBase
+from delegates import AcInputs
 
 # Monkey patching for unit tests
 import patches
@@ -363,6 +364,40 @@ class TestAcInputDelegate(TestSystemCalcBase):
 		})
 
 
+	def test_setup_adjustable(self):
+		self._update_values()
+		self._check_values({'/Ac/SystemSetup/In/Adjustable': 1})
+
+	def test_write_input_type(self):
+		self._update_values()
+		self._service.set_value('/Ac/SystemSetup/In/2/Type', 3)
+		self.assertEqual(3, self._monitor.get_value('com.victronenergy.settings',
+			'/Settings/SystemSetup/AcInput2'))
+		self._update_values()
+		self._check_values({
+			'/Ac/SystemSetup/In/1/Type': 1,
+			'/Ac/SystemSetup/In/2/Type': 3,
+			'/Ac/In/1/Source': 3,
+		})
+
+	def test_write_invalid_input_type(self):
+		self._update_values()
+		for v in (4, -1, 'x', None):
+			self._service.set_value('/Ac/SystemSetup/In/1/Type', v)
+			self.assertEqual(1, self._monitor.get_value('com.victronenergy.settings',
+				'/Settings/SystemSetup/AcInput1'))
+			self._check_values({'/Ac/SystemSetup/In/1/Type': 1})
+
+	def test_input_type_text(self):
+		text = AcInputs.instance._input_type_text
+		self.assertEqual('Not used', text('/Ac/SystemSetup/In/1/Type', 0))
+		self.assertEqual('Grid', text('/Ac/SystemSetup/In/1/Type', 1))
+		self.assertEqual('Genset', text('/Ac/SystemSetup/In/1/Type', 2))
+		self.assertEqual('Shore', text('/Ac/SystemSetup/In/1/Type', 3))
+		self.assertEqual('Unknown', text('/Ac/SystemSetup/In/1/Type', None))
+		self.assertEqual('Unknown', text('/Ac/SystemSetup/In/1/Type', 7))
+
+
 class TestAcInputMultiRs(TestSystemCalcBase):
 	""" A Multi-RS keeps its AC input configuration on the device itself,
 	    rather than in the settings. """
@@ -412,6 +447,15 @@ class TestAcInputMultiRs(TestSystemCalcBase):
 			'/Ac/SystemSetup/In/1/Type': 0,
 			'/Ac/SystemSetup/In/2/Type': 1,
 		})
+
+
+	def test_setup_not_adjustable(self):
+		self._update_values()
+		self._check_values({'/Ac/SystemSetup/In/Adjustable': 0})
+		self._service.set_value('/Ac/SystemSetup/In/1/Type', 3)
+		self.assertEqual(1, self._monitor.get_value('com.victronenergy.settings',
+			'/Settings/SystemSetup/AcInput1'))
+		self._check_values({'/Ac/SystemSetup/In/1/Type': 2})
 
 
 class TestAcInputNoInverterCharger(TestSystemCalcBase):
@@ -483,3 +527,10 @@ class TestAcInputNoInverterCharger(TestSystemCalcBase):
 			'/Ac/SystemSetup/In/1/Type': 1,
 			'/Ac/SystemSetup/In/2/Type': 2,
 		})
+
+	def test_setup_not_adjustable(self):
+		self._add_grid_meter()
+		self._update_values()
+		self._check_values({'/Ac/SystemSetup/In/Adjustable': 0})
+		self._service.set_value('/Ac/SystemSetup/In/1/Type', 2)
+		self._check_values({'/Ac/SystemSetup/In/1/Type': 1})
