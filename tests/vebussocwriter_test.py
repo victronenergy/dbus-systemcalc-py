@@ -170,3 +170,49 @@ class TestHubSystem(TestSystemCalcBase):
 		self.assertEqual(54, self._monitor.get_value('com.victronenergy.vebus.ttyO1', '/Soc'))
 		self._check_values({'/Control/ExtraBatteryCurrent': 0})
 		self._check_values({'/Control/VebusSoc': 0})
+
+	def test_vebus_soc_writer_secondary_multis(self):
+		from delegates.multi import Multi
+		Multi.instance.has_onboard_mkx = True # Force it true
+
+		self._add_device('com.victronenergy.vebus.ttyUSB0',
+			product_name='Multi',
+			values={
+				'/Connected': 1,
+				'/DeviceInstance': 1,
+				'/Devices/0/Assistants': [0x55, 0x1] + (26 * [0]),  # Hub-4 assistant
+				'/Interfaces/Mk2/Connection': '/dev/ttyUSB0',
+				'/Soc': 40,
+			})
+		self._add_device('com.victronenergy.vebus.ttyUSB1',
+			product_name='Multi',
+			values={
+				'/Connected': 1,
+				'/DeviceInstance': 2,
+				'/Devices/0/Assistants': [0x34, 0x1] + (26 * [0]),  # Hub-2 assistant
+				'/Interfaces/Mk2/Connection': '/dev/ttyUSB1',
+				'/Soc': 41,
+			})
+		self._add_device('com.victronenergy.battery.ttyO2',
+			product_name='battery',
+				values={
+					'/Dc/0/Voltage': 12.3,
+					'/Dc/0/Current': 5.3,
+					'/Dc/0/Power': 65,
+					'/Soc': 15.3,
+					'/DeviceInstance': 3})
+
+		# Not synced to secondary Multis by default
+		self._update_values(10000)
+		self.assertEqual(15.3, self._monitor.get_value('com.victronenergy.vebus.ttyO1', '/Soc'))
+		self.assertEqual(40, self._monitor.get_value('com.victronenergy.vebus.ttyUSB0', '/Soc'))
+		self.assertEqual(41, self._monitor.get_value('com.victronenergy.vebus.ttyUSB1', '/Soc'))
+
+		# Synced when DVCC controls all Multis, except where a hub-2
+		# assistant is present.
+		self._set_setting('/Settings/SystemSetup/DvccControlAllMultis', 1)
+		self._update_values(10000)
+		self.assertEqual(15.3, self._monitor.get_value('com.victronenergy.vebus.ttyO1', '/Soc'))
+		self.assertEqual(15.3, self._monitor.get_value('com.victronenergy.vebus.ttyUSB0', '/Soc'))
+		self.assertEqual(41, self._monitor.get_value('com.victronenergy.vebus.ttyUSB1', '/Soc'))
+		self._check_values({'/Control/VebusSoc': 1})

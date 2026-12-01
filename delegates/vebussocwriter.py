@@ -7,6 +7,7 @@ from itertools import islice
 from ve_utils import exit_on_error
 
 from delegates.base import SystemCalcDelegate
+from delegates.multi import Multi as MultiService
 
 class VebusSocWriter(SystemCalcDelegate):
 	# Note that there are 2 categories of hub2 assistants: v1xx/v2xx firmware and v3xx/v4xx firmware.
@@ -29,6 +30,14 @@ class VebusSocWriter(SystemCalcDelegate):
 
 	def get_output(self):
 		return [('/Control/ExtraBatteryCurrent', {'gettext': '%s'})]
+
+	def get_settings(self):
+		# Shared with the dvcc delegate. When DVCC also controls the
+		# secondary (MK3-USB attached) Multis, they share the battery, so
+		# also sync the SOC to them.
+		return [
+			('bolsecondary', '/Settings/SystemSetup/DvccControlAllMultis', 0, 0, 1)
+		]
 
 	def set_sources(self, dbusmonitor, settings, dbusservice):
 		SystemCalcDelegate.set_sources(self, dbusmonitor, settings, dbusservice)
@@ -65,19 +74,29 @@ class VebusSocWriter(SystemCalcDelegate):
 
 	def _write_vebus_soc(self):
 		vebus_service = self._dbusservice['/VebusService']
+		soc = self._dbusservice['/Dc/Battery/Soc']
 		soc_written = 0
-		if vebus_service is not None:
+		if vebus_service is not None and soc is not None:
 			if self._must_write_soc(vebus_service):
-				soc = self._dbusservice['/Dc/Battery/Soc']
-				if soc is not None:
-					logging.debug("writing this soc to vebus: %d", soc)
-					try:
-						# Vebus service may go offline while we write this SoC
-						self._dbusmonitor.set_value_async(vebus_service, '/Soc', soc)
-						soc_written = 1
-					except DBusException:
-						pass
+				logging.debug(f"writing this soc to vebus: {soc}")
+				if self._write_soc(vebus_service, soc):
+					soc_written = 1
+
+		# Also sync the SOC to secondary Multis if so configured
+		if self._settings['bolsecondary'] and soc is not None:
+			for m in MultiService.instance.othermultis:
+				if self._must_write_soc(m.service):
+					self._write_soc(m.service, soc)
+
 		self._dbusservice['/Control/VebusSoc'] = soc_written
+		return True
+
+	def _write_soc(self, service, soc):
+		try:
+			# Vebus service may go offline while we write this SoC
+			self._dbusmonitor.set_value_async(service, '/Soc', soc)
+		except DBusException:
+			return False
 		return True
 
 	def _must_write_soc(self, vebus_service):
