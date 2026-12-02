@@ -22,6 +22,7 @@ from delegates.batterysettings import BatterySettings
 from delegates.gps import Gps
 from delegates.acinput import AcInputs
 from delegates.multi import Multi
+from delegates.acinverters import AcInverters
 from delegates.genset import GensetStartStop
 from delegates.socsync import SocSync
 from delegates.pvinverter import PvInverters

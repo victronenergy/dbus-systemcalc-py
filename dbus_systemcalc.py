@@ -246,6 +246,7 @@ class SystemCalc:
 
 		self._modules = [
 			delegates.Multi(),
+			delegates.AcInverters(),
 			delegates.HubTypeSelect(),
 			delegates.VebusSocWriter(),
 			delegates.ServiceMapper(),
@@ -910,6 +911,15 @@ class SystemCalc:
 
 		# ===== AC IN SOURCE =====
 		multi_path = getattr(delegates.Multi.instance.multi, 'service', None)
+
+		# Inverters that contribute to the AC totals. The main Multi is
+		# always included, other inverters can be excluded by the user.
+		ac_vebus = ([multi_path] if multi_path is not None else []) + [m.service
+			for m in delegates.Multi.instance.othermultis
+			if m.connected and delegates.AcInverters.instance.included(m.service)]
+		ac_other = [i for i in non_vebus_inverters
+			if delegates.AcInverters.instance.included(i)]
+
 		ac_in_source = None
 		active_input = None
 		if multi_path is None:
@@ -969,14 +979,14 @@ class SystemCalc:
 					c = None
 					cc = None
 					if uses_active_input:
-						if multi_path is not None:
+						for m in ac_vebus:
 							try:
-								c = _safeadd(c, -self._dbusmonitor.get_value(multi_path, _AC_PATHS[(device_type, phase, 'ain_p')]))
-								cc = _safeadd(cc, -self._dbusmonitor.get_value(multi_path, _AC_PATHS[(device_type, phase, 'ain_i')]))
+								c = _safeadd(c, -self._dbusmonitor.get_value(m, _AC_PATHS[(device_type, phase, 'ain_p')]))
+								cc = _safeadd(cc, -self._dbusmonitor.get_value(m, _AC_PATHS[(device_type, phase, 'ain_i')]))
 							except TypeError:
 								pass
 						if non_vebus_inverter is not None and active_input in (0, 1):
-							for i in non_vebus_inverters:
+							for i in ac_other:
 								try:
 									c = _safeadd(c, -self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/P' % (active_input+1, phase)))
 									cc = _safeadd(cc, -self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/I' % (active_input+1, phase)))
@@ -992,13 +1002,13 @@ class SystemCalc:
 					currentconsumption[phase] = _safeadd(currentconsumption[phase], _safemax(0, cc))
 				else:
 					if uses_active_input:
-						if multi_path is not None:
-							vebus_ain_p = self._dbusmonitor.get_value(multi_path, _AC_PATHS[(device_type, phase, 'ain_p')])
+						for m in ac_vebus:
+							vebus_ain_p = self._dbusmonitor.get_value(m, _AC_PATHS[(device_type, phase, 'ain_p')])
 							if vebus_ain_p is not None:
 								p = _safeadd(p, vebus_ain_p)
-								mc = _safeadd(mc, self._dbusmonitor.get_value(multi_path, _AC_PATHS[(device_type, phase, 'ain_i')]))
+								mc = _safeadd(mc, self._dbusmonitor.get_value(m, _AC_PATHS[(device_type, phase, 'ain_i')]))
 						if non_vebus_inverter is not None and active_input in (0, 1):
-							for i in non_vebus_inverters:
+							for i in ac_other:
 								p = _safeadd(p,
 									self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/P' % (active_input + 1, phase)))
 								mc = _safeadd(mc,
@@ -1056,12 +1066,10 @@ class SystemCalc:
 			if use_ac_out:
 				c = newvalues.get(_AC_PATHS[(phase, 'pvout_p')])
 				a = newvalues.get(_AC_PATHS[(phase, 'pvout_i')])
-				if multi_path is not None:
-					ac_out = self._dbusmonitor.get_value(multi_path, '/Ac/Out/%s/P' % phase)
-					c = _safeadd(c, ac_out)
-					i_out = self._dbusmonitor.get_value(multi_path, '/Ac/Out/%s/I' % phase)
-					a = _safeadd(a, i_out)
-				for inv in non_vebus_inverters:
+				for m in ac_vebus:
+					c = _safeadd(c, self._dbusmonitor.get_value(m, '/Ac/Out/%s/P' % phase))
+					a = _safeadd(a, self._dbusmonitor.get_value(m, '/Ac/Out/%s/I' % phase))
+				for inv in ac_other:
 					ac_out = self._dbusmonitor.get_value(inv, '/Ac/Out/%s/P' % phase)
 					i = self._dbusmonitor.get_value(inv, '/Ac/Out/%s/I' % phase)
 
