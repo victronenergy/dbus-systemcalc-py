@@ -130,7 +130,14 @@ class SystemCalc:
 				'/Dc/1/Voltage': dummy,
 				'/Dc/1/Current': dummy,
 				'/Dc/2/Voltage': dummy,
-				'/Dc/2/Current': dummy},
+				'/Dc/2/Current': dummy,
+				'/ProductId': dummy,
+				'/Ac/In/L1/P': dummy,
+				'/Ac/In/L2/P': dummy,
+				'/Ac/In/L3/P': dummy,
+				'/Ac/In/L1/I': dummy,
+				'/Ac/In/L2/I': dummy,
+				'/Ac/In/L3/I': dummy},
 			'com.victronenergy.grid' : {
 				'/Connected': dummy,
 				'/ProductName': dummy,
@@ -693,6 +700,11 @@ class SystemCalc:
 		chargers = self._dbusmonitor.get_service_list('com.victronenergy.charger')
 		charger_batteryvoltage = None
 		charger_batteryvoltage_service = None
+		# Chargers that measure their AC input are treated like the AC input
+		# of an inverter/charger.
+		ac_chargers = [c for c in sorted(chargers, key=chargers.get)
+			if any(self._dbusmonitor.get_value(c, f'/Ac/In/{ph}/P') is not None
+				for ph in _PHASES)]
 		for charger in chargers:
 			# Assume the battery connected to output 0 is the main battery
 			v = self._dbusmonitor.get_value(charger, '/Dc/0/Voltage')
@@ -920,6 +932,9 @@ class SystemCalc:
 		ac_other = [i for i in non_vebus_inverters
 			if delegates.AcInverters.instance.included(i)]
 
+		grid_meter = delegates.AcInputs.instance.gridmeter
+		genset_meter = delegates.AcInputs.instance.gensetmeter
+
 		ac_in_source = None
 		active_input = None
 		if multi_path is None:
@@ -931,6 +946,10 @@ class SystemCalc:
 					ac_in_source = active_type
 				else:
 					ac_in_source = 240
+			elif ac_chargers:
+				# A system without an inverter, the chargers are the AC
+				# input. Assume grid, unless there is only a genset meter.
+				ac_in_source = 2 if grid_meter is None and genset_meter is not None else 1
 		else:
 			active_input = self._dbusmonitor.get_value(multi_path, '/Ac/ActiveIn/ActiveInput')
 			if active_input == 0xF0:
@@ -942,8 +961,6 @@ class SystemCalc:
 		newvalues['/Ac/ActiveIn/Source'] = ac_in_source
 
 		# ===== GRID METERS & CONSUMPTION ====
-		grid_meter = delegates.AcInputs.instance.gridmeter
-		genset_meter = delegates.AcInputs.instance.gensetmeter
 
 		# Make an educated guess as to what is being consumed from an AC source. If ac_in_source
 		# indicates grid, genset or shore, we use that. If the Multi is off, or disconnected through
@@ -992,6 +1009,12 @@ class SystemCalc:
 									cc = _safeadd(cc, -self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/I' % (active_input+1, phase)))
 								except TypeError:
 									pass
+						for ch in ac_chargers:
+							try:
+								c = _safeadd(c, -self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/P'))
+								cc = _safeadd(cc, -self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/I'))
+							except TypeError:
+								pass
 
 					# If there's any power coming from a PV inverter in the inactive AC in (which is unlikely),
 					# it will still be used, because there may also be a load in the same ACIn consuming
@@ -1013,6 +1036,9 @@ class SystemCalc:
 									self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/P' % (active_input + 1, phase)))
 								mc = _safeadd(mc,
 									self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/I' % (active_input + 1, phase)))
+						for ch in ac_chargers:
+							p = _safeadd(p, self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/P'))
+							mc = _safeadd(mc, self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/I'))
 						if p is not None:
 							consumption[phase] = _safeadd(0, consumption[phase])
 							currentconsumption[phase] = _safeadd(0, currentconsumption[phase])
@@ -1044,6 +1070,8 @@ class SystemCalc:
 					product_id = self._dbusmonitor.get_value(multi_path, '/ProductId')
 				elif non_vebus_inverter is not None:
 					product_id = self._dbusmonitor.get_value(non_vebus_inverter, '/ProductId')
+				elif ac_chargers:
+					product_id = self._dbusmonitor.get_value(ac_chargers[0], '/ProductId')
 			newvalues['/Ac/' + device_type + '/ProductId'] = product_id
 			newvalues['/Ac/' + device_type + '/DeviceType'] = device_type_id
 

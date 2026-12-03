@@ -54,6 +54,7 @@ class AcInputs(SystemCalcDelegate):
 		self.gridmeters = {}
 		self.gensetmeters = {}
 		self.inverterchargers = {}
+		self.chargers = {}
 		self.acloads = set() # Things that indicate the presence of loads
 		self.gridmeter = None
 		self.gensetmeter = None
@@ -113,6 +114,11 @@ class AcInputs(SystemCalcDelegate):
 				]),
 				('com.victronenergy.heatpump', [
 					'/ProductId']),
+				('com.victronenergy.charger', [
+					'/ProductId',
+					'/Ac/In/L1/P',
+					'/Ac/In/L2/P',
+					'/Ac/In/L3/P']),
 		]
 
 	def get_output(self):
@@ -151,6 +157,8 @@ class AcInputs(SystemCalcDelegate):
 		elif t == 'acsystem':
 			self.inverterchargers[service] = InverterCharger(self._dbusmonitor, service, instance)
 			self._set_invertercharger()
+		elif t == 'charger':
+			self.chargers[service] = AcSource(self._dbusmonitor, service, instance)
 		elif t in ('inverter', 'evcharger', 'acload', 'heatpump', 'vebus'):
 			# If any of the above services exist, we have some kind of AC
 			# system.
@@ -166,6 +174,7 @@ class AcInputs(SystemCalcDelegate):
 		if service in self.inverterchargers:
 			del self.inverterchargers[service]
 			self._set_invertercharger()
+		self.chargers.pop(service, None)
 
 		self.acloads.discard(service)
 
@@ -202,13 +211,26 @@ class AcInputs(SystemCalcDelegate):
 			'/Ac/In/{}/Connected'.format(inp): active
 		}
 
+	@property
+	def accharger(self):
+		""" The first charger that measures its AC input, if any. """
+		for c in sorted(self.chargers.values(), key=lambda x: x.instance):
+			if any(self._dbusmonitor.get_value(c.service, f'/Ac/In/{ph}/P') is not None
+					for ph in ('L1', 'L2', 'L3')):
+				return c
+		return None
+
 	def _metersources(self):
 		""" The AC sources to use when there is no inverter/charger, in order.
 		    Each meter is paired with its own type before the absent ones are
 		    dropped, otherwise a lone genset meter takes the type of the
-		    grid. """
-		return [(m, t) for m, t in
+		    grid. Without any meters, a charger that measures its AC input
+		    stands in for the grid. """
+		sources = [(m, t) for m, t in
 			((self.gridmeter, 1), (self.gensetmeter, 2)) if m is not None]
+		if not sources and (charger := self.accharger) is not None:
+			sources.append((charger, 1))
+		return sources
 
 	@property
 	def acinput_types(self):
