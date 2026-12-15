@@ -700,11 +700,9 @@ class SystemCalc:
 		chargers = self._dbusmonitor.get_service_list('com.victronenergy.charger')
 		charger_batteryvoltage = None
 		charger_batteryvoltage_service = None
-		# Chargers that measure their AC input are treated like the AC input
-		# of an inverter/charger.
-		ac_chargers = [c for c in sorted(chargers, key=chargers.get)
-			if any(self._dbusmonitor.get_value(c, f'/Ac/In/{ph}/P') is not None
-				for ph in _PHASES)]
+		# The AC input of chargers is treated like the AC input of an
+		# inverter/charger.
+		ac_chargers = delegates.AcInputs.instance.ac_chargers
 		for charger in chargers:
 			# Assume the battery connected to output 0 is the main battery
 			v = self._dbusmonitor.get_value(charger, '/Dc/0/Voltage')
@@ -1009,12 +1007,11 @@ class SystemCalc:
 									cc = _safeadd(cc, -self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/I' % (active_input+1, phase)))
 								except TypeError:
 									pass
-						for ch in ac_chargers:
-							try:
-								c = _safeadd(c, -self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/P'))
-								cc = _safeadd(cc, -self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/I'))
-							except TypeError:
-								pass
+						for ch_p, ch_i in (ch[phase] for ch in ac_chargers.values()):
+							if ch_p is not None:
+								c = _safeadd(c, -ch_p)
+							if ch_i is not None:
+								cc = _safeadd(cc, -ch_i)
 
 					# If there's any power coming from a PV inverter in the inactive AC in (which is unlikely),
 					# it will still be used, because there may also be a load in the same ACIn consuming
@@ -1036,9 +1033,9 @@ class SystemCalc:
 									self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/P' % (active_input + 1, phase)))
 								mc = _safeadd(mc,
 									self._dbusmonitor.get_value(i, '/Ac/In/%d/%s/I' % (active_input + 1, phase)))
-						for ch in ac_chargers:
-							p = _safeadd(p, self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/P'))
-							mc = _safeadd(mc, self._dbusmonitor.get_value(ch, f'/Ac/In/{phase}/I'))
+						for ch_p, ch_i in (ch[phase] for ch in ac_chargers.values()):
+							p = _safeadd(p, ch_p)
+							mc = _safeadd(mc, ch_i)
 						if p is not None:
 							consumption[phase] = _safeadd(0, consumption[phase])
 							currentconsumption[phase] = _safeadd(0, currentconsumption[phase])
@@ -1071,7 +1068,7 @@ class SystemCalc:
 				elif non_vebus_inverter is not None:
 					product_id = self._dbusmonitor.get_value(non_vebus_inverter, '/ProductId')
 				elif ac_chargers:
-					product_id = self._dbusmonitor.get_value(ac_chargers[0], '/ProductId')
+					product_id = self._dbusmonitor.get_value(next(iter(ac_chargers)), '/ProductId')
 			newvalues['/Ac/' + device_type + '/ProductId'] = product_id
 			newvalues['/Ac/' + device_type + '/DeviceType'] = device_type_id
 

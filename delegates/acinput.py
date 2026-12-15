@@ -4,6 +4,8 @@ from delegates.multi import Multi
 
 INPUT_TYPE_TEXT = {0: 'Not used', 1: 'Grid', 2: 'Genset', 3: 'Shore'}
 
+PHASES = ('L1', 'L2', 'L3')
+
 class AcSource(object):
 	def __init__(self, monitor, service, instance):
 		self.monitor = monitor
@@ -118,7 +120,16 @@ class AcInputs(SystemCalcDelegate):
 					'/ProductId',
 					'/Ac/In/L1/P',
 					'/Ac/In/L2/P',
-					'/Ac/In/L3/P']),
+					'/Ac/In/L3/P',
+					'/Ac/In/L1/I',
+					'/Ac/In/L2/I',
+					'/Ac/In/L3/I',
+					'/Dc/0/Voltage',
+					'/Dc/0/Current',
+					'/Dc/1/Voltage',
+					'/Dc/1/Current',
+					'/Dc/2/Voltage',
+					'/Dc/2/Current']),
 		]
 
 	def get_output(self):
@@ -211,21 +222,50 @@ class AcInputs(SystemCalcDelegate):
 			'/Ac/In/{}/Connected'.format(inp): active
 		}
 
+	def _charger_ac_input(self, service):
+		""" The AC input of a charger, as {phase: (power, current)}, or None if
+		    the charger offers nothing to go on. Chargers that do not measure
+		    their AC input power, eg the Skylla IP65 or the VE.Direct chargers,
+		    have no AC voltage either. For those, the DC power of all outputs
+		    is used as an estimate of the power on L1. """
+		get = self._dbusmonitor.get_value
+		if any(get(service, f'/Ac/In/{ph}/P') is not None for ph in PHASES):
+			return {ph: (get(service, f'/Ac/In/{ph}/P'),
+				get(service, f'/Ac/In/{ph}/I')) for ph in PHASES}
+
+		power = None
+		for n in range(3):
+			v = get(service, f'/Dc/{n}/Voltage')
+			i = get(service, f'/Dc/{n}/Current')
+			if v is not None and i is not None:
+				power = (power or 0) + v * i
+		if power is None:
+			return None
+		return {'L1': (power, get(service, '/Ac/In/L1/I')),
+			'L2': (None, None), 'L3': (None, None)}
+
+	@property
+	def ac_chargers(self):
+		""" The chargers with a known or estimated AC input, lowest instance
+		    first, as {service: {phase: (power, current)}}. Their AC input is
+		    treated like the AC input of an inverter/charger. """
+		result = {}
+		for c in sorted(self.chargers.values(), key=lambda x: x.instance):
+			if (ac_in := self._charger_ac_input(c.service)) is not None:
+				result[c.service] = ac_in
+		return result
+
 	@property
 	def accharger(self):
-		""" The first charger that measures its AC input, if any. """
-		for c in sorted(self.chargers.values(), key=lambda x: x.instance):
-			if any(self._dbusmonitor.get_value(c.service, f'/Ac/In/{ph}/P') is not None
-					for ph in ('L1', 'L2', 'L3')):
-				return c
-		return None
+		""" The first charger with a known or estimated AC input, if any. """
+		service = next(iter(self.ac_chargers), None)
+		return None if service is None else self.chargers[service]
 
 	def _metersources(self):
 		""" The AC sources to use when there is no inverter/charger, in order.
 		    Each meter is paired with its own type before the absent ones are
 		    dropped, otherwise a lone genset meter takes the type of the
-		    grid. Without any meters, a charger that measures its AC input
-		    stands in for the grid. """
+		    grid. Without any meters, a charger stands in for the grid. """
 		sources = [(m, t) for m, t in
 			((self.gridmeter, 1), (self.gensetmeter, 2)) if m is not None]
 		if not sources and (charger := self.accharger) is not None:
