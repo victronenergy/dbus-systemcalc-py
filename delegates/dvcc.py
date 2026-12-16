@@ -480,10 +480,20 @@ class InverterSubsystem(object):
 		return k in self._inverters
 
 	def set_maxdischargecurrent(self, limit):
-		# Inverters only care about limit=0, so simply send
-		# it to all.
+		""" The discharge current limit from the BMS applies to the battery
+		    as a whole, but each unit receives it in /Link/DischargeCurrent.
+		    With several Multi RS units on one battery (eg. one per phase),
+		    if the firmware treats that value as a current limit, together
+		    they may draw a multiple of what the battery allows. Share the
+		    limit equally between the Multi RS units, rounded down to 0.1A.
+		    Other inverters get the limit unchanged; they only act on a
+		    limit of zero. """
+		multis = [i for i in self if i.service.startswith('com.victronenergy.multi.')]
+		share = limit
+		if limit is not None and len(multis) > 1:
+			share = int(limit * 10 / len(multis)) / 10.0
 		for inverter in self:
-			inverter.set_maxdischargecurrent(limit)
+			inverter.set_maxdischargecurrent(share if inverter in multis else limit)
 
 	@property
 	def chargevoltagesetpoint(self):

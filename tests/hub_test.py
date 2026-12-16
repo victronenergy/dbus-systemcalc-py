@@ -2275,6 +2275,103 @@ class TestHubSystem(TestSystemCalcBase):
 			'com.victronenergy.inverter.ttyO1': {
 				'/Link/DischargeCurrent': 0.0}})
 
+	def _add_multi_rs(self, service, instance):
+		self._add_device(service, {
+			'/Ac/Out/L1/P': 2000,
+			'/Ac/Out/L1/V': 234.2,
+			'/Dc/0/Voltage': 53.1,
+			'/Dc/0/Current': 40.0,
+			'/DeviceInstance': instance,
+			'/Soc': 53.2,
+			'/State': 9,
+			'/IsInverterCharger': 1,
+			'/Link/ChargeCurrent': None,
+			'/Link/DischargeCurrent': None,
+			'/Settings/ChargeCurrentLimit': 100},
+			product_name='Multi RS', connection='VE.Can')
+
+	def _add_discharge_limited_battery(self, limit):
+		self._add_device('com.victronenergy.battery.ttyO2',
+			product_name='battery',
+			values={
+				'/Dc/0/Voltage': 53.2,
+				'/Dc/0/Current': 80.0,
+				'/Dc/0/Power': 4000,
+				'/Soc': 43.2,
+				'/DeviceInstance': 512,
+				'/Info/BatteryLowVoltage': 47,
+				'/Info/MaxChargeCurrent': 300,
+				'/Info/MaxChargeVoltage': 58.2,
+				'/Info/MaxDischargeCurrent': limit})
+
+	def test_multi_rs_discharge_current_shared(self):
+		self._remove_device('com.victronenergy.vebus.ttyO1')
+
+		# Three Multi RS units, one per phase, on one battery
+		for i in range(3):
+			self._add_multi_rs('com.victronenergy.multi.socketcan_can0_vi%d' % i, i)
+		self._add_discharge_limited_battery(170)
+
+		self._update_values(interval=3000)
+
+		# The battery limit is shared, rounded down to 0.1A
+		self._check_external_values({
+			'com.victronenergy.multi.socketcan_can0_vi%d' % i: {
+				'/Link/DischargeCurrent': 56.6} for i in range(3)})
+
+		# Zero still stops all units
+		self._monitor.set_value('com.victronenergy.battery.ttyO2', '/Info/MaxDischargeCurrent', 0)
+		self._update_values(interval=3000)
+		self._check_external_values({
+			'com.victronenergy.multi.socketcan_can0_vi%d' % i: {
+				'/Link/DischargeCurrent': 0.0} for i in range(3)})
+
+	def test_multi_rs_discharge_current_single(self):
+		self._remove_device('com.victronenergy.vebus.ttyO1')
+
+		self._add_multi_rs('com.victronenergy.multi.socketcan_can0_vi0', 0)
+		self._add_discharge_limited_battery(170)
+
+		self._update_values(interval=3000)
+
+		self._check_external_values({
+			'com.victronenergy.multi.socketcan_can0_vi0': {
+				'/Link/DischargeCurrent': 170}})
+
+	def test_multi_rs_discharge_current_with_inverter_rs(self):
+		self._remove_device('com.victronenergy.vebus.ttyO1')
+
+		# Only the Multi RS units share the limit, the Inverter RS gets the
+		# limit unchanged
+		self._add_multi_rs('com.victronenergy.multi.socketcan_can0_vi0', 0)
+		self._add_multi_rs('com.victronenergy.multi.socketcan_can0_vi1', 1)
+		self._add_device('com.victronenergy.inverter.ttyO1', {
+			'/Ac/Out/L1/P': 2000,
+			'/Ac/Out/L1/V': 234.2,
+			'/Dc/0/Voltage': 53.1,
+			'/Dc/0/Current': 40.0,
+			'/DeviceInstance': 278,
+			'/Soc': 53.2,
+			'/State': 9,
+			'/IsInverterCharger': 1,
+			'/Link/NetworkMode': 0,
+			'/Link/ChargeVoltage': None,
+			'/Link/ChargeCurrent': None,
+			'/Link/DischargeCurrent': None,
+			'/Settings/ChargeCurrentLimit': 100},
+			product_name='Inverter RS', connection='VE.Direct')
+		self._add_discharge_limited_battery(170)
+
+		self._update_values(interval=3000)
+
+		self._check_external_values({
+			'com.victronenergy.multi.socketcan_can0_vi0': {
+				'/Link/DischargeCurrent': 85.0},
+			'com.victronenergy.multi.socketcan_can0_vi1': {
+				'/Link/DischargeCurrent': 85.0},
+			'com.victronenergy.inverter.ttyO1': {
+				'/Link/DischargeCurrent': 170}})
+
 	def test_ess_bms_lost(self):
 		self._monitor.add_value('com.victronenergy.vebus.ttyO1', '/Hub4/AssistantId', 5)
 		self._monitor.add_value('com.victronenergy.vebus.ttyO1', '/Hub/ChargeVoltage', 58.3)
